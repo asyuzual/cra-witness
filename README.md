@@ -1,222 +1,138 @@
-<div align="center">
-
 # cra-witness
 
 <!-- mcp-name: io.github.menomemo/cra-witness -->
 
-**Prove what code actually linked into compiled firmware — without disclosing proprietary source code.**
+`cra-witness` is an experimental command-line tool for checking which
+object files contributed code to a firmware build.
 
-[![CI](https://github.com/menomemo/cra-witness/actions/workflows/ci.yml/badge.svg)](https://github.com/menomemo/cra-witness/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20third--party-brightgreen.svg)](pyproject.toml)
+> A library contains `pkcs12_old.o`. Did any of its code make it into the firmware?
 
-</div>
+The linker map records which sections the linker kept and which it discarded.
+The builder signs a summary of that map together with the firmware's SHA-256
+hash. A reviewer can check the signed summary against the binary without
+access to the source code.
 
-> [!NOTE]
-> **Experimental MIT Technical Preview (`v0.3.2`)**: `cra-witness` binds a compiled firmware binary (`ELF32`, `ELF64`, or `Mach-O 64-bit`) to linker-map executable byte accounting, dead-stripped object reachability, salted RFC 6962 Merkle commitments, and DSSE / Sigstore verification. It provides technical build and reachability evidence; it does **not** constitute an EU Cyber Resilience Act (CRA) legal conformity assessment or prove runtime exploitability or active exploitation status (CRA Art. 14).
+## Quick start
 
----
-
-## Why `cra-witness`?
-
-Hardware brands placing connected devices on the EU market must substantiate SBOM, vulnerability triage, and technical documentation claims for firmware built by external ODMs — even when the ODM refuses to share C source code.
-
-Meanwhile, conventional binary scanners inspect strings inside compiled flash images and raise false-positive CVEs for dead-stripped library code that the linker never included.
-
-| Approach | Requires ODM Source? | Separates Linked vs. Dead-Stripped `.o`? | Verifies Upstream `.a` Digests? | External Verification Cost |
-| :--- | :---: | :---: | :---: | :--- |
-| **Post-build binary scanners** | No | No (high false positives) | Partial | Commercial licenses |
-| **Lockfile-only SBOMs** | Often CI access | No (misses `--gc-sections`) | No | Weak binary binding |
-| **Manual source code audit** | Yes (NDA friction) | Manual | Manual | Slow / high legal friction |
-| **`cra-witness`** | **No (`0` source exported)** | **Yes (`GNU ld`, `ld.lld`, `ld64`)** | **Yes (`--strict-trusted-digests`)** | **MIT CLI, GitHub Action & MCP** |
-
----
-
-## Installation
-
-`cra-witness` uses **zero third-party Python runtime dependencies** (only Python `>= 3.10` standard library, `openssl`, and `ar`).
-
-### From GitHub Release `v0.3.2`
+You'll need Python 3.10 or later, OpenSSL and `ar`. The demo runs without
+a cross-compiler or a firmware project.
 
 ```bash
+git clone https://github.com/menomemo/cra-witness.git
+cd cra-witness
 python3 -m venv .venv
 source .venv/bin/activate
-pip install --no-deps https://github.com/menomemo/cra-witness/releases/download/v0.3.2/cra_witness-0.3.2-py3-none-any.whl
-```
-
-### From Git Tag or Local Checkout
-
-```bash
-pip install --no-build-isolation --no-deps "git+https://github.com/menomemo/cra-witness.git@v0.3.2"
-```
-
-Verify installation:
-
-```bash
-cra-witness --version
-```
-
----
-
-## 30-Second Quickstart
-
-Run the self-contained demonstration immediately after install (creates ephemeral keys in a temporary directory, attests an ARM Cortex-M4 ELF32 binary + `GNU ld` map with zero source export, triages a dead-stripped object via CycloneDX VEX, and exercises an `ACCEPT` / `REJECT` policy gate):
-
-```bash
+python -m pip install .
 cra-witness demo
 ```
 
-Machine-readable JSON mode for scripts and agents:
+The [demo](src/cra_witness/quickstart_demo.py) creates a synthetic ARM ELF
+file, a GNU linker map and temporary signing keys. The map lists the code
+from `pkcs12_old.o` under `Discarded input sections`. That explains the
+`not_affected` result for the demo vulnerability.
+
+It then checks the same build against two policies. Only the expected
+library hash changes.
+
+| Expected archive hash | Decision |
+| --- | --- |
+| Matches the signed hash | `ACCEPT` |
+| Differs from the signed hash | `REJECT` |
+
+Run `cra-witness demo --json` to see the reason for rejection.
+
+## Check your own build
+
+Start with a firmware binary and a linker map from the same build.
+For example, when linking with GCC and GNU ld, add
+`-Wl,-Map=build/firmware.map` to the link command.
+
+### Sign the build
+
+Generate a test key pair and sign the build in the same shell.
 
 ```bash
-cra-witness demo --json
-```
-
----
-
-## Core Workflows
-
-### 1. Attest a Firmware Build (ODM CI — Zero Source Exported)
-
-Generate an ECDSA P-256 keypair once (`keygen`), compile and link with a linker map (`-Wl,-Map=firmware.map` for GNU `ld`, `-Map=firmware.map` for `ld.lld`, or `-Wl,-map,firmware.map` for Apple `ld64`), then run `attest`:
-
-```bash
-cra-witness keygen --priv-out odm_priv.pem --pub-out odm_pub.pem
+keys=$(mktemp -d)
+cra-witness keygen --priv-out "$keys/private.pem" --pub-out "$keys/public.pem"
 
 cra-witness attest \
   --bin build/firmware.elf \
   --map build/firmware.map \
-  --priv-key odm_priv.pem \
-  --pub-key odm_pub.pem \
-  --key-id odm-ci-p256-01
+  --priv-key "$keys/private.pem" \
+  --pub-key "$keys/public.pem" \
+  --openings-out "$keys/openings.json"
 ```
 
-This writes `build/firmware.cra-witness.dsse.json` (containing `0` proprietary source bytes and stripped host paths) plus a private `build/firmware.cra-witness.private-openings.json` vault if an auditor ever requests selective disclosure of a single object unit via `disclose-unit`.
+Share `build/firmware.elf` and `build/firmware.cra-witness.dsse.json` with
+the reviewer. Keep the signing key (`private.pem`) and the records for
+selective disclosure (`openings.json`) private.
 
-You can also wrap a link step directly with `cra-witness wrap --out build/app --priv-key odm_priv.pem -- clang ...`.
+### Verify the build
 
-### 2. Independently Verify Evidence & Triage CVEs (Buyer QA)
-
-Without touching ODM source code, verify the binary SHA-256, DSSE / optional Sigstore Bundle v0.3 signature, linker-map coverage (`>= 95%`), LTO opacity (`<= 5%`), and approved archive hashes:
+For this local example, use the public key you just generated. When reviewing
+someone else's build, use a public key you trust for that builder.
 
 ```bash
 cra-witness verify \
-  --bin firmware.elf \
-  --bundle firmware.cra-witness.dsse.json \
-  --pub-key odm_pub.pem \
-  --trusted-digests trusted-archives.json \
-  --strict-trusted-digests
+  --bin build/firmware.elf \
+  --bundle build/firmware.cra-witness.dsse.json \
+  --pub-key "$keys/public.pem"
 ```
 
-Check whether a CVE's affected `.o` object was actually linked or dead-stripped into CycloneDX 1.6 VEX:
+The [verifier](src/cra_witness/verifier.py) checks the signature, the binary
+hash and how many executable bytes the signed summary accounts for. It prints a JSON
+report with an `overall_verdict` of `PASS` or `FAIL`.
 
-```bash
-cra-witness vex \
-  --bin firmware.elf \
-  --bundle firmware.cra-witness.dsse.json \
-  --pub-key odm_pub.pem \
-  --cve CVE-2026-DEMO-PKCS12 \
-  --component mbedtls \
-  --affected-object pkcs12_legacy.c.o
-```
+To check library hashes against your own list, add
+`--trusted-digests trusted.json --strict-trusted-digests`. The file maps
+library names to approved SHA-256 hashes.
 
-### 3. Enforce Release Policy as Code (`accept`)
+## Release policies
 
-Define release rules in JSON (see [examples/release-policy.example.json](examples/release-policy.example.json)):
+Use `cra-witness accept` to apply a [release policy](examples/release-policy.example.json).
+Copy the example to `policy.json`, replace the placeholder hash and adapt
+the component rules to your build.
 
 ```bash
 cra-witness accept \
-  --bin firmware.elf \
-  --bundle firmware.cra-witness.dsse.json \
-  --pub-key odm_pub.pem \
-  --policy release-policy.json \
-  --markdown-out ACCEPTANCE_RECEIPT.md
+  --bin build/firmware.elf \
+  --bundle build/firmware.cra-witness.dsse.json \
+  --pub-key "$keys/public.pem" \
+  --policy policy.json \
+  --markdown-out receipt.md
 ```
 
-Returns exit code `0` (`ACCEPT`) or `1` (`REJECT`), structured JSON on stdout, and an audit-ready Markdown **Firmware Release Acceptance Receipt**.
+The command writes a Markdown receipt and exits with `0` for `ACCEPT`
+or `1` for `REJECT`.
 
-### 4. GitHub Actions (Self-Contained Composite Action)
+The [GitHub Action](action.yml) supports `attest`, `verify` and `accept`.
+For MCP clients, `cra-witness mcp` starts a [local server](src/cra_witness/mcp_server.py)
+over standard input and output.
 
-The action installs `cra-witness` automatically in an isolated runner environment — no prior `pip install` step required:
+## Scope
 
-```yaml
-- name: Gate incoming ODM firmware release
-  uses: menomemo/cra-witness@v0.3.2
-  with:
-    mode: accept
-    binary: dist/firmware.elf
-    bundle: dist/firmware.cra-witness.dsse.json
-    pub-key: keys/odm_pub.pem
-    policy: .github/release-policy.json
-    markdown-out: ACCEPTANCE_RECEIPT.md
-```
+The [map parsers](src/cra_witness/map_parsers.py) support GNU ld, LLVM lld
+and Apple ld64. The [binary reader](src/cra_witness/binary_inspect.py)
+handles ELF32, ELF64 and 64-bit Mach-O.
 
-Supports `mode: attest`, `mode: verify`, and `mode: accept`, exposing `outputs.bundle-path`, `outputs.verdict`, `outputs.decision`, and `outputs.receipt-path`.
+The reviewer relies on the builder's account of which objects were linked.
+A valid signature cannot establish that the map was accurate. Build evidence
+alone cannot establish runtime exploitability or compliance with the EU
+Cyber Resilience Act.
 
-### 5. AI Agents & MCP (`cra-witness mcp`)
+## Tests
 
-Run the built-in stdio JSON-RPC 2.0 MCP server (`io.github.menomemo/cra-witness` in [`server.json`](server.json)):
-
-```json
-{
-  "mcpServers": {
-    "cra-witness": {
-      "command": "cra-witness",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-Or via `cra-witness-mcp` / `python3 -m cra_witness.mcp_server`. Exposed read-only tools:
-
-| MCP Tool | Purpose |
-| :--- | :--- |
-| `inspect_binary` | Inspect ELF32/ELF64 or Mach-O headers, SHA-256, and executable byte totals |
-| `verify_bundle` | Run 5-pillar DSSE / Sigstore bundle, map coverage, LTO, and archive digest checks |
-| `evaluate_cve_vex` | Evaluate CVE reachability against live vs. dead-stripped `.o` units into CycloneDX 1.6 VEX |
-| `evaluate_release_policy` | Gate a release against a buyer's declarative Acceptance-as-Code JSON policy |
-| `generate_odm_kit` | Generate English & Simplified Chinese CI setup instructions (`esp-idf`, `zephyr`, `cmake`) |
-
----
-
-## How Verification Works (5 Security Pillars)
-
-1. **Signature Integrity** — Verifies the DSSE ECDSA P-256 envelope or bound Sigstore Bundle v0.3 leaf signature.
-2. **Artifact Identity** — Confirms the on-disk binary SHA-256 and executable section/segment byte counts match the attested statement.
-3. **Evidence Completeness** — Checks executable byte coverage (`>= 95%`), rejects opaque whole-program LTO (`*.ltrans*.o` / `ld-temp.o` `> 5%` fails `LTO_ATTRIBUTION_OPAQUE`), and pins `.a` SHA-256 digests (`--strict-trusted-digests`).
-4. **Builder Trust (`Tier 1`–`Tier 3`)** — Never promotes unverified `GITHUB_ACTIONS=true` environment variables beyond `TIER_1_SELF_ASSERTED_KEY`; upgrades to `Tier 2`/`Tier 3` only upon cryptographic Fulcio X.509 OIDC OID (`1.3.6.1.4.1.57264.1.*`) and Rekor RFC 6962 inclusion verification.
-5. **Selective Disclosure** — Verifies optional single-module RFC 6962 salted Merkle openings without revealing unrelated proprietary `.o` modules or local host build paths.
-
-Even a `TIER_3_SIGSTORE_REKOR_VERIFIED` signature **fails** `overall_verdict` when paired with an incomplete linker map, opaque LTO build, or untrusted archive digest.
-
----
-
-## Supported Toolchains & Scope
-
-| Binary Format | Linker Map Parser | Tested Toolchain Examples |
-| :--- | :--- | :--- |
-| `ELF32-ARM` | GNU `ld` (incl. `.isr_vector`, wrapped lines, `--gc-sections`, `.glue_7` veneers) | `arm-none-eabi-gcc` (GNU `ld 2.45.1`), ESP-IDF, Zephyr |
-| `ELF64-AArch64` | LLVM `ld.lld` (tabular maps, mapping symbol dedup) | `zig cc` / `zig ld.lld 0.14.0` |
-| `MachO64` | Apple `ld64` / `ld_prime` | Apple `clang` (`-Wl,-dead_strip`) |
-
-**Current Limitations**:
-- Requires object-level build attribution (`-ffunction-sections -Wl,--gc-sections`) and build-time linker map emission (`-Wl,-Map=...`).
-- Proprietary IAR/Keil `.map` parsers are not yet implemented.
-- Offline Sigstore verification validates supplied `sigstore.bundle.v0.3+json` artifacts against provided Fulcio CA & Rekor PEMs without external TUF network calls.
-
----
-
-## Development & Tests
+Use Python 3.11 or later for the test suite. The fixtures call
+`/usr/bin/clang` and `/usr/bin/ar`.
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 demo/run_demo.py --json
+python -m unittest discover -s tests -v
 ```
 
-Set `CRA_WITNESS_TOOLCHAINS_DIR` (containing `xpack-arm-none-eabi-gcc*` and/or `zig*`) or ensure `arm-none-eabi-gcc` and `zig` are on `PATH` to execute the real cross-compiler ELF suites alongside unit fixtures.
+The [toolchain tests](tests/test_real_toolchains.py) skip the Arm GNU and
+Zig cases when the compilers are unavailable. The Apple ld64 case runs
+on macOS.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright © 2026 Alyx.
+[MIT](LICENSE)
