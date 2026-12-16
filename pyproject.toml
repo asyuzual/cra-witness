@@ -42,10 +42,10 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/menomemo/cra-witness"
-Repository = "https://github.com/menomemo/cra-witness"
-Issues = "https://github.com/menomemo/cra-witness/issues"
-Changelog = "https://github.com/menomemo/cra-witness/releases"
+Homepage = "https://github.com/asyuzual/cra-witness"
+Repository = "https://github.com/asyuzual/cra-witness"
+Issues = "https://github.com/asyuzual/cra-witness/issues"
+Changelog = "https://github.com/asyuzual/cra-witness/releases"
 
 [project.scripts]
 cra-witness = "cra_witness.cli:cli_main"

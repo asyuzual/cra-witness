@@ -1,6 +1,6 @@
 # cra-witness
 
-<!-- mcp-name: io.github.menomemo/cra-witness -->
+<!-- mcp-name: io.github.asyuzual/cra-witness -->
 
 `cra-witness` is an experimental command-line tool for checking which
 object files contributed code to a firmware build.
@@ -18,7 +18,7 @@ You'll need Python 3.10 or later, OpenSSL and `ar`. The demo runs without
 a cross-compiler or a firmware project.
 
 ```bash
-git clone https://github.com/menomemo/cra-witness.git
+git clone https://github.com/asyuzual/cra-witness.git
 cd cra-witness
 python3 -m venv .venv
 source .venv/bin/activate

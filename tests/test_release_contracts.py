@@ -115,7 +115,7 @@ class TestReleaseContractsAndActionRunner(unittest.TestCase):
         self.assertEqual(msg_sdist["Name"], "cra-witness")
         self.assertEqual(msg_sdist["Version"], __version__)
         self.assertEqual(msg_sdist["Author"], "Alyx")
-        self.assertIn("<!-- mcp-name: io.github.menomemo/cra-witness -->", msg_sdist.get_payload())
+        self.assertIn("<!-- mcp-name: io.github.asyuzual/cra-witness -->", msg_sdist.get_payload())
 
         with zipfile.ZipFile(dist_dir / whl_name, "r") as zf:
             meta_raw = zf.read(f"{prefix}.dist-info/METADATA").decode("utf-8")
