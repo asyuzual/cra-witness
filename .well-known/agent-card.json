@@ -4,8 +4,8 @@
   "version": "0.3.2",
   "license": "MIT",
   "author": "Alyx",
-  "url": "https://github.com/menomemo/cra-witness",
-  "mcpServer": "io.github.menomemo/cra-witness",
+  "url": "https://github.com/asyuzual/cra-witness",
+  "mcpServer": "io.github.asyuzual/cra-witness",
   "capabilities": {
     "streaming": false,
     "pushNotifications": false
